@@ -316,6 +316,10 @@ function computeNewFormatFigures(employee, period) {
 
   const employerPf = toNumber(employee.pfEmployer);
   const employerEsi = toNumber(employee.esiEmployer);
+  // In May and June 2026 the employer's PF share was recovered from the employee: the PF
+  // deduction holds both shares (e.g. 1,800 + 1,800 = 3,600). That share is already inside
+  // the gross, so it is not added again: Monthly CTC is the gross salary.
+  const employerPfFromSalary = employerPf > 0 && toNumber(employee.pfEmployee) >= employerPf * 1.5;
 
   return {
     earnings: [
@@ -326,8 +330,9 @@ function computeNewFormatFigures(employee, period) {
     attendance,
     ctc: {
       employerPf,
+      employerPfFromSalary,
       employerEsi,
-      monthly: gross + employerPf + employerEsi,
+      monthly: gross + (employerPfFromSalary ? 0 : employerPf) + employerEsi,
     },
   };
 }
@@ -522,7 +527,7 @@ function renderSlip(content, options = {}) {
     // Employer contributions & CTC (New Format only)
     if (content.ctc) {
       y = drawSectionTitle(doc, leftMargin, y, 'Employer Contributions (Part of CTC)');
-      y = drawKeyValueGrid(doc, leftMargin, y, pageWidth, content.ctc, { columns: 2, labelRatio: 0.55 }) + 20;
+      y = drawKeyValueGrid(doc, leftMargin, y, pageWidth, content.ctc, { columns: 2, labelRatio: 0.45 }) + 20;
     }
 
     // Leave & attendance
@@ -575,7 +580,10 @@ function buildSlipContent(employeeRecord, periodRecord) {
       ? [
           ['Gross Earnings', formatCurrency(figures.gross)],
           ['Employer ESI (3.25%)', formatCurrency(figures.ctc.employerEsi)],
-          ['Employer PF (12%)', formatCurrency(figures.ctc.employerPf)],
+          [
+            'Employer PF (12%)',
+            formatCurrency(figures.ctc.employerPf) + (figures.ctc.employerPfFromSalary ? ' (in PF deduction)' : ''),
+          ],
           ['Monthly CTC', formatCurrency(figures.ctc.monthly), true],
         ]
       : null,

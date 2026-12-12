@@ -358,7 +358,7 @@ function generateSalarySlipDocx(employeeRecord, periodRecord, options = {}) {
   ];
 
   if (content.ctc) {
-    children.push(sectionTitle('Employer Contributions (Part of CTC)'), keyValueGrid(content.ctc, { columns: 2, labelRatio: 0.55 }));
+    children.push(sectionTitle('Employer Contributions (Part of CTC)'), keyValueGrid(content.ctc, { columns: 2, labelRatio: 0.45 }));
   }
   children.push(
     sectionTitle('Leave & Attendance Summary'),
