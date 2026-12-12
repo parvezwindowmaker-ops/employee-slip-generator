@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+﻿import { useEffect, useMemo, useRef, useState } from 'react'
 import './App.css'
 import {
   createHttpError,
@@ -34,17 +34,12 @@ const yearOptions = Array.from({ length: 9 }, (_, index) => String(currentYear -
 const payrollColumns = [
   ['serialNumber', 'Sr.'],
   ['employeeName', 'Employee'],
-  ['departmentGroup', 'Group'],
-  ['post', 'Post'],
-  ['status', 'Status'],
-  ['pfStatus', 'PF'],
+  ['post', 'Designation'],
   ['uanNumber', 'UAN'],
-  ['salaryAmount', 'Salary'],
-  ['presentDays', 'Present'],
   ['totalDays', 'Days'],
   ['gross', 'Gross'],
   ['totalDeductions', 'Deduction'],
-  ['netAmount', 'Net Amount'],
+  ['netAmount', 'Net Pay'],
 ]
 
 const moneyFields = new Set(['salaryAmount', 'gross', 'totalDeductions', 'netAmount'])

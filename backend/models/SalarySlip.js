@@ -46,6 +46,13 @@ const SalarySlip = sequelize.define('SalarySlip', {
   uanNumber: {
     type: DataTypes.STRING,
   },
+  // New Format (May & June 2026): true for employees marked "..>" in NEW POST, whose slip
+  // shows GROSS SALARY instead of ACTUAL PAYABLE SALARY.
+  useGrossSalary: {
+    type: DataTypes.BOOLEAN,
+    allowNull: false,
+    defaultValue: false,
+  },
   salaryAmount: moneyField(),
   basic: moneyField(),
   hra: moneyField(),

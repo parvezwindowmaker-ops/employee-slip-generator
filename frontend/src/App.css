@@ -1,4 +1,4 @@
-/* ═══════════════════════════════════════════
+﻿/* ═══════════════════════════════════════════
    App.css — Premium Light Theme
    ═══════════════════════════════════════════ */
 
@@ -686,7 +686,7 @@ button[aria-busy='true'] {
 
 table {
   border-collapse: collapse;
-  min-width: 1220px;
+  min-width: 780px;
   width: 100%;
 }
 

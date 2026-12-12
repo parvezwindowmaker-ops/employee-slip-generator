@@ -4,15 +4,21 @@ const { ZipArchive } = require('archiver');
 const { Op } = require('sequelize');
 const requireAdmin = require('../middleware/requireAdmin');
 const { sequelize, PayrollPeriod, SalarySlip } = require('../models');
-const { parsePayrollWorkbook } = require('../services/payrollParser');
+const {
+  parsePayrollWorkbook,
+  BACKFILL_META_FIELDS,
+  normalizeEmployeeKey,
+  isMeaningfulMeta,
+} = require('../services/payrollParser');
 const { createSlipFilename, generateSalarySlipPDF, sanitizeFilename } = require('../services/slipPdf');
 const { getSignatureDataUrl } = require('../services/signatureStore');
 
 const router = express.Router();
 
 /**
- * Reads the `includeSignature` query flag and, when truthy, loads the stored
- * authorized signature. Returns options consumable by generateSalarySlipPDF.
+ * Reads the `includeSignature` query flag and, when signature is requested,
+ * loads the stored authorized signature. Returns options consumable by
+ * generateSalarySlipPDF.
  */
 async function resolveSignatureOptions(req) {
   const raw = String(req.query.includeSignature ?? req.query.signature ?? '').toLowerCase();
@@ -135,8 +141,110 @@ router.post('/upload', upload.single('file'), async (req, res, next) => {
     const importedPeriods = [];
 
     await sequelize.transaction(async (transaction) => {
+      // Load existing periods and slip metadata from DB so any missing employee details
+      // (designation/post, departmentGroup, UAN, bank details, etc.) in a newly uploaded
+      // sheet are automatically backfilled from the employee's most recent previous period.
+      const existingPeriods = await PayrollPeriod.findAll({
+        order: [
+          ['year', 'ASC'],
+          ['month', 'ASC'],
+        ],
+        transaction,
+      });
+
+      const periodChronoMap = new Map();
+      existingPeriods.forEach((p) => {
+        periodChronoMap.set(p.id, p.year * 100 + p.month);
+      });
+
+      const existingSlips = existingPeriods.length > 0
+        ? await SalarySlip.findAll({
+            attributes: ['id', 'payrollPeriodId', 'employeeName', 'pfStatus', 'pfEligible', ...BACKFILL_META_FIELDS],
+            transaction,
+          })
+        : [];
+
+      // Sort existing slips chronologically (oldest → newest)
+      existingSlips.sort(
+        (a, b) => (periodChronoMap.get(a.payrollPeriodId) || 0) - (periodChronoMap.get(b.payrollPeriodId) || 0),
+      );
+
+      // Build per-employee history list: [{ chrono, slip }]
+      const historyByEmployee = new Map();
+      const recordProfileHistory = (employeeName, chrono, dataObj) => {
+        const key = normalizeEmployeeKey(employeeName);
+        if (!key) return;
+        let list = historyByEmployee.get(key);
+        if (!list) {
+          list = [];
+          historyByEmployee.set(key, list);
+        }
+        list.push({ chrono, data: dataObj });
+      };
+
+      for (const slip of existingSlips) {
+        recordProfileHistory(slip.employeeName, periodChronoMap.get(slip.payrollPeriodId) || 0, slip);
+      }
+
+      // Helper to find best valid field value from previous periods (prefer most recent earlier period,
+      // then fall back to any other stored period if no earlier one has it).
+      const findHistoricalMeta = (employeeKey, targetChrono, field) => {
+        const list = historyByEmployee.get(employeeKey);
+        if (!list || list.length === 0) return '';
+
+        let bestEarlier = '';
+        let bestEarlierChrono = -1;
+        let bestFallback = '';
+        let bestFallbackChrono = -1;
+
+        for (const item of list) {
+          const val = item.data[field];
+          if (!isMeaningfulMeta(val, field)) continue;
+          const cleaned = String(val).replace(/\s+/g, ' ').trim();
+
+          if (item.chrono < targetChrono && item.chrono >= bestEarlierChrono) {
+            bestEarlier = cleaned;
+            bestEarlierChrono = item.chrono;
+          } else if (item.chrono !== targetChrono && item.chrono >= bestFallbackChrono) {
+            bestFallback = cleaned;
+            bestFallbackChrono = item.chrono;
+          }
+        }
+
+        return bestEarlier || bestFallback;
+      };
+
+      const uploadedPeriodIds = new Set();
+
       for (const { period, employees } of results) {
         if (!employees || employees.length === 0) continue;
+
+        const targetChrono = period.year * 100 + period.month;
+
+        // Backfill missing metadata for each employee from previous periods
+        for (const employee of employees) {
+          const key = normalizeEmployeeKey(employee.employeeName);
+          if (!key) continue;
+
+          for (const field of BACKFILL_META_FIELDS) {
+            if (!isMeaningfulMeta(employee[field], field)) {
+              const recovered = findHistoricalMeta(key, targetChrono, field);
+              if (recovered) {
+                employee[field] = recovered;
+              }
+            }
+          }
+
+          if (!employee.pfEligible && isMeaningfulMeta(employee.uanNumber, 'uanNumber')) {
+            employee.pfEligible = true;
+            if (!employee.pfStatus || employee.pfStatus.toUpperCase() === 'NO') {
+              employee.pfStatus = 'UNDER PF';
+            }
+          }
+
+          // Add this newly parsed employee into history so subsequent periods in the same upload can inherit too
+          recordProfileHistory(employee.employeeName, targetChrono, employee);
+        }
 
         const totalNetPay = employees.reduce(
           (total, employee) => total + Number(employee.netAmount || 0),
@@ -158,6 +266,8 @@ router.post('/upload', upload.single('file'), async (req, res, next) => {
           },
           transaction,
         });
+
+        uploadedPeriodIds.add(payrollPeriod.id);
 
         await payrollPeriod.update({
           label: period.label,
@@ -186,6 +296,35 @@ router.post('/upload', upload.single('file'), async (req, res, next) => {
           employeesImported: employees.length,
           replacedExisting: !created,
         });
+      }
+
+      // Also backfill any already-stored periods in DB that were missing metadata now provided by this upload
+      for (const slip of existingSlips) {
+        if (uploadedPeriodIds.has(slip.payrollPeriodId)) continue;
+        const key = normalizeEmployeeKey(slip.employeeName);
+        if (!key) continue;
+        const slipChrono = periodChronoMap.get(slip.payrollPeriodId) || 0;
+        const updates = {};
+
+        for (const field of BACKFILL_META_FIELDS) {
+          if (!isMeaningfulMeta(slip[field], field)) {
+            const recovered = findHistoricalMeta(key, slipChrono, field);
+            if (recovered) {
+              updates[field] = recovered;
+            }
+          }
+        }
+
+        if (updates.uanNumber && !slip.pfEligible) {
+          updates.pfEligible = true;
+          if (!slip.pfStatus || slip.pfStatus.toUpperCase() === 'NO') {
+            updates.pfStatus = 'UNDER PF';
+          }
+        }
+
+        if (Object.keys(updates).length > 0) {
+          await slip.update(updates, { transaction });
+        }
       }
     });
 
@@ -255,13 +394,30 @@ router.get('/slips/multi-period-download', async (req, res, next) => {
     const signatureOptions = await resolveSignatureOptions(req);
     const files = [];
 
+    const normalizedTargetName = String(employeeName)
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '');
+
     for (const period of periods) {
-      const slip = await SalarySlip.findOne({
+      let slip = await SalarySlip.findOne({
         where: {
           payrollPeriodId: period.id,
-          employeeName: { [Op.iLike]: employeeName },
+          employeeName: { [Op.iLike]: employeeName.trim() },
         },
       });
+
+      if (!slip && normalizedTargetName) {
+        const periodSlips = await SalarySlip.findAll({
+          where: { payrollPeriodId: period.id },
+        });
+        slip =
+          periodSlips.find(
+            (candidate) =>
+              String(candidate.employeeName || '')
+                .toUpperCase()
+                .replace(/[^A-Z0-9]/g, '') === normalizedTargetName
+          ) || null;
+      }
 
       if (!slip) continue;
 

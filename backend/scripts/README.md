@@ -149,3 +149,15 @@ npm install xlsx pdfkit
 | Empty/wrong data in slips     | Verify the Excel format matches the column layout above   |
 | "TOTAL" slip generated        | Already handled — script skips rows named "TOTAL"         |
 | 0 employees found             | Check that employee names are in column 12 (index 11)     |
+
+---
+
+## Export every slip in a workbook (current formats)
+
+`exportSlips.js` uses the same slip layouts as the app: **May & June 2026 in the New Format** (Basic + H.R.A., CTC block), **every other month in the Old Format**. It needs no database.
+
+```
+node scripts/exportSlips.js "C:\Users\ParvezTM\Downloads\Salary - Master Sheet 26.05.2026.xlsx"
+```
+
+Slips go to `public/Salary_Slips/<MONTH-YEAR>/`, and `public/Salary_Slips/index.csv` lists every slip with its gross, deductions and net pay. Use the master sheet: it holds every month, and the SEP 2026 "..>" marks that decide which May/June employees get Gross Salary.

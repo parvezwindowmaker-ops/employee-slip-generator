@@ -53,6 +53,40 @@ async function run() {
     fs.writeFileSync(path.join(__dirname, '..', 'test_slip_with_sig.pdf'), pdfBuffer2);
     console.log('Successfully generated test_slip_with_sig.pdf');
 
+    // Test 3: Old format matching attached PDF
+    const oldFormatEmployee = {
+      employeeName: 'CHANDRAPRAKASH R. SAMARIYA',
+      post: 'R.S.M',
+      totalDays: 30,
+      presentDays: 26,
+      weekOff: 4,
+      otherAllowanceDays: 0,
+      basic: 35200,
+      earningBasic: 35200,
+      hra: 35200,
+      pfEmployee: 3600,
+      esiEmployee: 0,
+      professionalTax: 200,
+      advance: 0,
+      tds: 0,
+      gross: 70400,
+      netAmount: 66600,
+      otherAllowance: 0,
+      specialAllowance: 0,
+    };
+    const oldFormatPeriod = {
+      label: 'June 2026',
+      month: 6,
+      year: 2026,
+    };
+    const pdfBufferOld = await generateSalarySlipPDF(oldFormatEmployee, oldFormatPeriod, {
+      format: 'old',
+      includeSignature: true,
+      signature: dummySignature,
+    });
+    fs.writeFileSync(path.join(__dirname, '..', 'test_slip_old_format.pdf'), pdfBufferOld);
+    console.log('Successfully generated test_slip_old_format.pdf');
+
   } catch (err) {
     console.error('Error generating PDF:', err);
   }
