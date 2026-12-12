@@ -1,0 +1,13 @@
+# Backend for https://ptmsoftware.me/ptm-employee-slip/ on the Debian server.
+# nginx on the host sends /slip/ to 127.0.0.1:5000; PostgreSQL is the shared postgres-db container.
+# Settings (DB_*, ADMIN_*, PORT, ALLOWED_ORIGINS) come from backend/.env on the server.
+services:
+  backend:
+    build: ./backend
+    image: employee-slip-backend:latest
+    container_name: employee-slip-backend
+    network_mode: host
+    env_file: ./backend/.env
+    environment:
+      HOST: 127.0.0.1
+    restart: unless-stopped

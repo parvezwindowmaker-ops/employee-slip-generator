@@ -80,8 +80,9 @@ async function start() {
 
     await seedDefaultAdmin();
 
-    app.listen(PORT, () => {
-      console.log(`Server running on http://localhost:${PORT}`);
+    // HOST=127.0.0.1 keeps the API reachable only through the reverse proxy on a server.
+    app.listen(PORT, process.env.HOST, () => {
+      console.log(`Server running on http://${process.env.HOST || 'localhost'}:${PORT}`);
     });
   } catch (error) {
     console.error('Unable to start server:', error.message);

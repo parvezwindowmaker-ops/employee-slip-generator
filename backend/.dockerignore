@@ -1,0 +1,7 @@
+node_modules
+.env
+.env.*
+!.env.example
+# Generated slips are payroll data: never bake them into the image (express serves public/).
+public/Salary_Slips
+test_slip_*.pdf
