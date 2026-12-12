@@ -86,9 +86,9 @@ function sanitizeFilename(name) {
     .replace(/\s+/g, '_');
 }
 
-function createSlipFilename(employee, period) {
+function createSlipFilename(employee, period, extension = 'pdf') {
   const monthYear = `${String(period.label || `${period.month}-${period.year}`).replace(/\s+/g, '-')}`;
-  return `${sanitizeFilename(employee.employeeName)}_Salary_Slip_${monthYear}.pdf`;
+  return `${sanitizeFilename(employee.employeeName)}_Salary_Slip_${monthYear}.${extension}`;
 }
 
 function getPlainRecord(record) {
@@ -472,9 +472,9 @@ function drawSignatureOrNote(doc, leftMargin, pageWidth, sigY, includeSignature,
  * Draws one slip, laid out after the owner's reference slip: employee details grid,
  * Earnings / Deductions table with Gross and Total underneath, Net Salary Payable,
  * Employer Contributions & CTC (New Format only), and Leave & Attendance Summary.
- * `figures` comes from computeOldFormatFigures or computeNewFormatFigures.
+ * `content` comes from buildSlipContent.
  */
-function renderSlip(employee, period, figures, options = {}) {
+function renderSlip(content, options = {}) {
   const signatureBuffer = options.includeSignature ? normalizeSignature(options.signature) : null;
   const includeSignature = Boolean(signatureBuffer);
 
@@ -492,38 +492,22 @@ function renderSlip(employee, period, figures, options = {}) {
     let y = drawEmeraldHeader(doc, leftMargin, pageWidth) - 4;
 
     // Employee details
-    y = drawKeyValueGrid(doc, leftMargin, y, pageWidth, [
-      ['Company Name', COMPANY_NAME],
-      ['Employee Name', String(employee.employeeName || '-').toUpperCase(), true],
-      ['Designation', String(employee.post || '-').toUpperCase()],
-      ['Pay Period', period.label || formatShortMonthYear(period), true],
-      ['PAN', String(employee.pan || '-').toUpperCase()],
-      ['UAN', formatUanDisplay(employee.uanNumber)],
-    ], { columns: 1, labelRatio: 0.3 });
+    y = drawKeyValueGrid(doc, leftMargin, y, pageWidth, content.details, { columns: 1, labelRatio: 0.3 });
 
     // Earnings & deductions
-    const deductions = [
-      ['Provident Fund (EPF)', toNumber(employee.pfEmployee)],
-      ['E.S.I.', toNumber(employee.esiEmployee)],
-      ['Professional Tax', toNumber(employee.professionalTax)],
-      ['Income Tax (TDS)', toNumber(employee.tds)],
-    ];
-    const totalDeductions =
-      toNumber(employee.totalDeductions) || deductions.reduce((sum, [, value]) => sum + value, 0);
-
     y = drawOldFormatPayTable(
       doc,
       leftMargin,
       y + 18,
       pageWidth,
-      figures.earnings,
-      deductions,
-      figures.gross,
-      totalDeductions,
+      content.earnings,
+      content.deductions,
+      content.gross,
+      content.totalDeductions,
     );
 
     // Net salary payable band
-    const netAmount = toNumber(employee.netAmount);
+    const { netAmount } = content;
     const bandY = y + 14;
     const bandH = 46;
     doc.roundedRect(leftMargin, bandY, pageWidth, bandH, 5).fill('#064e3b');
@@ -536,27 +520,14 @@ function renderSlip(employee, period, figures, options = {}) {
     y = bandY + bandH + 20;
 
     // Employer contributions & CTC (New Format only)
-    if (figures.ctc) {
+    if (content.ctc) {
       y = drawSectionTitle(doc, leftMargin, y, 'Employer Contributions (Part of CTC)');
-      y = drawKeyValueGrid(doc, leftMargin, y, pageWidth, [
-        ['Gross Earnings', formatCurrency(figures.gross)],
-        ['Employer ESI (3.25%)', formatCurrency(figures.ctc.employerEsi)],
-        ['Employer PF (12%)', formatCurrency(figures.ctc.employerPf)],
-        ['Monthly CTC', formatCurrency(figures.ctc.monthly), true],
-      ], { columns: 2, labelRatio: 0.55 }) + 20;
+      y = drawKeyValueGrid(doc, leftMargin, y, pageWidth, content.ctc, { columns: 2, labelRatio: 0.55 }) + 20;
     }
 
     // Leave & attendance
-    const att = figures.attendance;
     y = drawSectionTitle(doc, leftMargin, y, 'Leave & Attendance Summary');
-    y = drawKeyValueGrid(doc, leftMargin, y, pageWidth, [
-      ['Days in Month', formatDays(att.monthDays)],
-      ['Paid Leave Taken', formatDays(att.paidLeave)],
-      ['Present Days', formatDays(att.present)],
-      ['Total Paid Days', formatDays(att.paidDays), true],
-      ['Week Off', formatDays(att.weekOff)],
-      ['LOP Days', formatDays(att.lop)],
-    ], { columns: 2, labelRatio: 0.55 });
+    y = drawKeyValueGrid(doc, leftMargin, y, pageWidth, content.attendance, { columns: 2, labelRatio: 0.55 });
 
     drawSignatureOrNote(doc, leftMargin, pageWidth, y + (includeSignature ? 78 : 34), includeSignature, signatureBuffer);
 
@@ -565,10 +536,61 @@ function renderSlip(employee, period, figures, options = {}) {
 }
 
 /**
- * Picks the slip layout from the payroll period:
+ * Works out everything a slip shows, in display order, so the PDF and the Word slip
+ * (services/slipDocx.js) print the same figures. Rows are [label, value, bold?].
  * - May 2026 and June 2026: New Format (Basic + H.R.A., with CTC)
  * - every other month: Old Format (no CTC)
- *
+ */
+function buildSlipContent(employeeRecord, periodRecord) {
+  const employee = getPlainRecord(employeeRecord);
+  const period = getPlainRecord(periodRecord);
+  const figures = usesNewFormat(period)
+    ? computeNewFormatFigures(employee, period)
+    : computeOldFormatFigures(employee, period);
+
+  const deductions = [
+    ['Provident Fund (EPF)', toNumber(employee.pfEmployee)],
+    ['E.S.I.', toNumber(employee.esiEmployee)],
+    ['Professional Tax', toNumber(employee.professionalTax)],
+    ['Income Tax (TDS)', toNumber(employee.tds)],
+  ];
+  const att = figures.attendance;
+
+  return {
+    details: [
+      ['Company Name', COMPANY_NAME],
+      ['Employee Name', String(employee.employeeName || '-').toUpperCase(), true],
+      ['Designation', String(employee.post || '-').toUpperCase()],
+      ['Pay Period', period.label || formatShortMonthYear(period), true],
+      ['PAN', String(employee.pan || '-').toUpperCase()],
+      ['UAN', formatUanDisplay(employee.uanNumber)],
+    ],
+    earnings: figures.earnings,
+    deductions,
+    gross: figures.gross,
+    totalDeductions:
+      toNumber(employee.totalDeductions) || deductions.reduce((sum, [, value]) => sum + value, 0),
+    netAmount: toNumber(employee.netAmount),
+    ctc: figures.ctc
+      ? [
+          ['Gross Earnings', formatCurrency(figures.gross)],
+          ['Employer ESI (3.25%)', formatCurrency(figures.ctc.employerEsi)],
+          ['Employer PF (12%)', formatCurrency(figures.ctc.employerPf)],
+          ['Monthly CTC', formatCurrency(figures.ctc.monthly), true],
+        ]
+      : null,
+    attendance: [
+      ['Days in Month', formatDays(att.monthDays)],
+      ['Paid Leave Taken', formatDays(att.paidLeave)],
+      ['Present Days', formatDays(att.present)],
+      ['Total Paid Days', formatDays(att.paidDays), true],
+      ['Week Off', formatDays(att.weekOff)],
+      ['LOP Days', formatDays(att.lop)],
+    ],
+  };
+}
+
+/**
  * @param {object} employeeRecord
  * @param {object} periodRecord
  * @param {object} [options]
@@ -576,18 +598,19 @@ function renderSlip(employee, period, figures, options = {}) {
  * @param {Buffer|string} [options.signature] - signature image (Buffer or base64 data URL)
  */
 function generateSalarySlipPDF(employeeRecord, periodRecord, options = {}) {
-  const employee = getPlainRecord(employeeRecord);
-  const period = getPlainRecord(periodRecord);
-
-  const figures = usesNewFormat(period)
-    ? computeNewFormatFigures(employee, period)
-    : computeOldFormatFigures(employee, period);
-
-  return renderSlip(employee, period, figures, options);
+  return renderSlip(buildSlipContent(employeeRecord, periodRecord), options);
 }
 
 module.exports = {
+  COMPANY_NAME,
+  COMPANY_ADDRESS,
+  COMPANY_CONTACT,
+  buildSlipContent,
   createSlipFilename,
+  formatCurrency,
+  normalizeSignature,
+  numberToWords,
+  resolveLogoPath,
   generateSalarySlipPDF,
   sanitizeFilename,
   usesNewFormat,

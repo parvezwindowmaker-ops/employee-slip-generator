@@ -7,6 +7,7 @@ const { PayrollPeriod, SalarySlip } = require('../models');
 const { parsePayrollWorkbook } = require('../services/payrollParser');
 const { importPayrollResults } = require('../services/payrollImport');
 const { createSlipFilename, generateSalarySlipPDF, sanitizeFilename } = require('../services/slipPdf');
+const { generateSalarySlipDocx } = require('../services/slipDocx');
 const { getSignatureDataUrl } = require('../services/signatureStore');
 
 const router = express.Router();
@@ -27,6 +28,27 @@ async function resolveSignatureOptions(req) {
   const signature = await getSignatureDataUrl();
   return { includeSignature: true, signature };
 }
+/** Slip file types the downloads offer; `format=docx` picks Word, anything else PDF. */
+const SLIP_FORMATS = {
+  pdf: {
+    extension: 'pdf',
+    contentType: 'application/pdf',
+    label: 'PDF',
+    generate: generateSalarySlipPDF,
+  },
+  docx: {
+    extension: 'docx',
+    contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    label: 'Word',
+    generate: generateSalarySlipDocx,
+  },
+};
+
+function resolveSlipFormat(req) {
+  const raw = String(req.query.format ?? '').toLowerCase();
+  return ['docx', 'word'].includes(raw) ? SLIP_FORMATS.docx : SLIP_FORMATS.pdf;
+}
+
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: {
@@ -198,6 +220,7 @@ router.get('/slips/multi-period-download', async (req, res, next) => {
     }
 
     const signatureOptions = await resolveSignatureOptions(req);
+    const format = resolveSlipFormat(req);
     const files = [];
 
     const normalizedTargetName = String(employeeName)
@@ -228,14 +251,14 @@ router.get('/slips/multi-period-download', async (req, res, next) => {
       if (!slip) continue;
 
       try {
-        const buffer = await generateSalarySlipPDF(slip, period, signatureOptions);
+        const buffer = await format.generate(slip, period, signatureOptions);
         files.push({
-          name: createSlipFilename(slip, period),
+          name: createSlipFilename(slip, period, format.extension),
           buffer,
         });
       } catch (slipError) {
-        console.error(`Failed to generate PDF for slip ${slip.id}:`, slipError);
-        throw new Error(`Failed to generate PDF for period ${period.label}: ${slipError.message}`);
+        console.error(`Failed to generate ${format.label} slip ${slip.id}:`, slipError);
+        throw new Error(`Failed to generate ${format.label} slip for period ${period.label}: ${slipError.message}`);
       }
     }
 
@@ -245,7 +268,7 @@ router.get('/slips/multi-period-download', async (req, res, next) => {
       return next(error);
     }
 
-    const archiveName = `Salary_Slips_${sanitizeFilename(employeeName)}_Multi_Period.zip`;
+    const archiveName = `Salary_Slips_${sanitizeFilename(employeeName)}_Multi_Period${format.extension === 'docx' ? '_Word' : ''}.zip`;
     const archive = new ZipArchive({ zlib: { level: 9 } });
 
     archive.on('error', (error) => {
@@ -299,7 +322,8 @@ router.get('/:periodId/slips', async (req, res, next) => {
   }
 });
 
-router.get('/:periodId/slips/:slipId/pdf', async (req, res, next) => {
+// `/pdf` gives the PDF slip; `/docx` (or `/pdf?format=docx`) gives the Word slip.
+router.get(['/:periodId/slips/:slipId/pdf', '/:periodId/slips/:slipId/docx'], async (req, res, next) => {
   try {
     const period = await findPeriod(req, res, next);
     if (!period) return;
@@ -318,12 +342,13 @@ router.get('/:periodId/slips/:slipId/pdf', async (req, res, next) => {
     }
 
     const signatureOptions = await resolveSignatureOptions(req);
-    const pdf = await generateSalarySlipPDF(slip, period, signatureOptions);
-    const filename = createSlipFilename(slip, period);
+    const format = req.path.endsWith('/docx') ? SLIP_FORMATS.docx : resolveSlipFormat(req);
+    const file = await format.generate(slip, period, signatureOptions);
+    const filename = createSlipFilename(slip, period, format.extension);
 
-    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Type', format.contentType);
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-    res.send(pdf);
+    res.send(file);
   } catch (error) {
     next(error);
   }
@@ -349,24 +374,25 @@ router.get('/:periodId/slips/download', async (req, res, next) => {
     }
 
     const signatureOptions = await resolveSignatureOptions(req);
+    const format = resolveSlipFormat(req);
     const files = [];
 
-    // Generate PDFs sequentially with proper error handling
+    // Generate slips sequentially with proper error handling
     try {
       for (const slip of slips) {
         try {
-          const buffer = await generateSalarySlipPDF(slip, period, signatureOptions);
+          const buffer = await format.generate(slip, period, signatureOptions);
           files.push({
-            name: createSlipFilename(slip, period),
+            name: createSlipFilename(slip, period, format.extension),
             buffer,
           });
         } catch (slipError) {
-          console.error(`Failed to generate PDF for slip ${slip.id}:`, slipError);
-          throw new Error(`Failed to generate PDF for employee ${slip.employeeName}: ${slipError.message}`);
+          console.error(`Failed to generate ${format.label} slip ${slip.id}:`, slipError);
+          throw new Error(`Failed to generate ${format.label} slip for employee ${slip.employeeName}: ${slipError.message}`);
         }
       }
     } catch (pdfError) {
-      const error = new Error(pdfError.message || 'Failed to generate salary slip PDFs');
+      const error = new Error(pdfError.message || `Failed to generate salary slip ${format.label} files`);
       error.status = 500;
       return next(error);
     }
@@ -374,7 +400,7 @@ router.get('/:periodId/slips/download', async (req, res, next) => {
     const suffix = req.query.employeeId || req.query.search
       ? sanitizeFilename(req.query.search || slips[0].employeeName)
       : 'All_Employees';
-    const archiveName = `Salary_Slips_${sanitizeFilename(period.label)}_${suffix}.zip`;
+    const archiveName = `Salary_Slips_${sanitizeFilename(period.label)}_${suffix}${format.extension === 'docx' ? '_Word' : ''}.zip`;
     const archive = new ZipArchive({ zlib: { level: 9 } });
 
     // Handle archive errors

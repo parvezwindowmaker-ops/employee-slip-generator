@@ -98,6 +98,11 @@ function App() {
     () => (localStorage.getItem('signatureMode') === 'with' ? 'with' : 'without'),
   )
   const [signatureImage, setSignatureImage] = useState(null)
+
+  /* ─── Download file type: PDF or Word ─── */
+  const [fileFormat, setFileFormat] = useState(
+    () => (localStorage.getItem('slipFileFormat') === 'docx' ? 'docx' : 'pdf'),
+  )
   const [signatureFile, setSignatureFile] = useState(null)
   const [signatureLoading, setSignatureLoading] = useState(false)
   const [signatureUploading, setSignatureUploading] = useState(false)
@@ -279,6 +284,11 @@ function App() {
     loadSlips()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedPeriodId, token])
+
+  /* ─── Persist download file type ─── */
+  useEffect(() => {
+    localStorage.setItem('slipFileFormat', fileFormat)
+  }, [fileFormat])
 
   /* ─── Persist signature mode ─── */
   useEffect(() => {
@@ -474,14 +484,14 @@ function App() {
     }
   }
 
-  function handleDownloadOne(slip) {
+  function handleDownloadOne(slip, format = fileFormat) {
     if (!ensureSignatureReady()) return
 
     const params = new URLSearchParams()
     params.set('includeSignature', signatureMode === 'with' ? 'true' : 'false')
     downloadFile(
-      `/payroll-periods/${selectedPeriodId}/slips/${slip.id}/pdf?${params.toString()}`,
-      `${slip.employeeName}_Salary_Slip.pdf`,
+      `/payroll-periods/${selectedPeriodId}/slips/${slip.id}/${format}?${params.toString()}`,
+      `${slip.employeeName}_Salary_Slip.${format}`,
     )
   }
 
@@ -497,6 +507,7 @@ function App() {
     }
 
     params.set('includeSignature', signatureMode === 'with' ? 'true' : 'false')
+    params.set('format', fileFormat)
 
     const query = params.toString()
     downloadFile(
@@ -536,7 +547,7 @@ function App() {
     const ids = Array.from(multiPeriodIds).join(',')
     const includeSignature = signatureMode === 'with' ? 'true' : 'false'
     downloadFile(
-      `/payroll-periods/slips/multi-period-download?employeeName=${encodeURIComponent(multiEmployee)}&periodIds=${ids}&includeSignature=${includeSignature}`,
+      `/payroll-periods/slips/multi-period-download?employeeName=${encodeURIComponent(multiEmployee)}&periodIds=${ids}&includeSignature=${includeSignature}&format=${fileFormat}`,
       `${multiEmployee}_Multi_Period_Slips.zip`,
     )
   }
@@ -743,6 +754,23 @@ function App() {
       <button type="button" className="link-button" onClick={() => setActiveTab('signature')}>
         Change
       </button>
+      <div className="format-toggle" role="radiogroup" aria-label="Download file type">
+        {[
+          ['pdf', 'PDF'],
+          ['docx', 'Word'],
+        ].map(([value, label]) => (
+          <button
+            key={value}
+            type="button"
+            role="radio"
+            aria-checked={fileFormat === value}
+            className={fileFormat === value ? 'format-active' : ''}
+            onClick={() => setFileFormat(value)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
     </div>
   )
 
@@ -975,7 +1003,7 @@ function App() {
               onClick={handleDownloadFiltered}
               disabled={!selectedPeriodId || filteredSlips.length === 0 || downloading}
               aria-busy={downloading}
-              aria-label={`Download ${filteredSlips.length} salary slip${filteredSlips.length === 1 ? '' : 's'}`}
+              aria-label={`Download ${filteredSlips.length} salary slip${filteredSlips.length === 1 ? '' : 's'} as ${fileFormat === 'docx' ? 'Word' : 'PDF'}`}
             >
               {downloading ? (
                 <>
@@ -997,7 +1025,7 @@ function App() {
                     <polyline points="7 10 12 15 17 10" />
                     <line x1="12" y1="15" x2="12" y2="3" />
                   </svg>
-                  Download {filteredSlips.length}
+                  Download {filteredSlips.length} {fileFormat === 'docx' ? 'Word' : 'PDF'}
                 </>
               )}
             </button>
@@ -1201,7 +1229,7 @@ function App() {
                         <polyline points="7 10 12 15 17 10" />
                         <line x1="12" y1="15" x2="12" y2="3" />
                       </svg>
-                      Download {multiPeriodIds.size} Month{multiPeriodIds.size !== 1 ? 's' : ''}
+                      Download {multiPeriodIds.size} Month{multiPeriodIds.size !== 1 ? 's' : ''} ({fileFormat === 'docx' ? 'Word' : 'PDF'})
                     </>
                   )}
                 </button>
@@ -1380,30 +1408,56 @@ function App() {
                         <td key={key}>{formatCell(key, slip[key])}</td>
                       ))}
                       <td>
-                        <button
-                          type="button"
-                          className="table-button"
-                          onClick={() => handleDownloadOne(slip)}
-                          disabled={downloading}
-                          aria-label={`Download salary slip for ${slip.employeeName}`}
-                          aria-busy={downloading}
-                        >
-                          <svg
-                            width="13"
-                            height="13"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="2"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
+                        <div className="row-actions">
+                          <button
+                            type="button"
+                            className="table-button"
+                            onClick={() => handleDownloadOne(slip, 'pdf')}
+                            disabled={downloading}
+                            aria-label={`Download PDF salary slip for ${slip.employeeName}`}
+                            aria-busy={downloading}
                           >
-                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                            <polyline points="7 10 12 15 17 10" />
-                            <line x1="12" y1="15" x2="12" y2="3" />
-                          </svg>
-                          PDF
-                        </button>
+                            <svg
+                              width="13"
+                              height="13"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            >
+                              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                              <polyline points="7 10 12 15 17 10" />
+                              <line x1="12" y1="15" x2="12" y2="3" />
+                            </svg>
+                            PDF
+                          </button>
+                          <button
+                            type="button"
+                            className="table-button"
+                            onClick={() => handleDownloadOne(slip, 'docx')}
+                            disabled={downloading}
+                            aria-label={`Download Word salary slip for ${slip.employeeName}`}
+                            aria-busy={downloading}
+                          >
+                            <svg
+                              width="13"
+                              height="13"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            >
+                              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                              <polyline points="7 10 12 15 17 10" />
+                              <line x1="12" y1="15" x2="12" y2="3" />
+                            </svg>
+                            Word
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
